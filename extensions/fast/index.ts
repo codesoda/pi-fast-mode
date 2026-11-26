@@ -16,6 +16,11 @@ const ANTHROPIC_FAST_BETA = "fast-mode-2026-02-01";
 const CLAUDE_CODE_OAUTH_BETAS = ["claude-code-20250219", "oauth-2025-04-20"];
 const FINE_GRAINED_TOOL_STREAMING_BETA = "fine-grained-tool-streaming-2025-05-14";
 const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14";
+const SERVER_SIDE_FALLBACK_BETA = "server-side-fallback-2026-07-01";
+const MID_CONVERSATION_OUTPUT_CONFIG_BETA = "mid-conversation-output-config-2026-07-01";
+const THINKING_BINDING_CONTROLS_BETA = "thinking-binding-controls-2026-08-01";
+const INLINE_TOOLS_BETA = "inline-tools-2026-09-15";
+const MESSAGE_THREADS_BETA = "message-threads-2026-08-12";
 const ANTHROPIC_SUPPORTED_MODELS = new Set(["claude-opus-4-8", "claude-opus-5", "claude-opus-5-5"]);
 
 const OPENAI_PROVIDER_ID = "openai-codex";
@@ -85,6 +90,11 @@ type PayloadRecord = Record<string, unknown>;
 type AnthropicHeaderCompat = {
   forceAdaptiveThinking?: boolean;
   supportsEagerToolInputStreaming?: boolean;
+  supportsMidConvoEffort?: boolean;
+  supportsMidConvoSystemMessages?: boolean;
+  supportsMidConvoToolChanges?: boolean;
+  supportsMessageThreads?: boolean;
+  allowedFallbackModels?: readonly unknown[];
 };
 
 type Eligibility = {
@@ -461,6 +471,21 @@ function getAnthropicProviderBetas(ctx: ExtensionContext, hasActiveTools: boolea
   }
   if (compat?.forceAdaptiveThinking !== true) {
     betas.push(INTERLEAVED_THINKING_BETA);
+  }
+  // An explicit beta header replaces pi-ai's automatic beta list. Keep feature-gated
+  // betas needed by the provider's serialized messages and request fields.
+  if (compat?.allowedFallbackModels?.length) betas.push(SERVER_SIDE_FALLBACK_BETA);
+  if (compat?.supportsMidConvoEffort === true) {
+    betas.push(MID_CONVERSATION_OUTPUT_CONFIG_BETA, THINKING_BINDING_CONTROLS_BETA);
+  }
+  if (compat?.supportsMidConvoSystemMessages && compat.supportsMidConvoToolChanges && hasActiveTools) {
+    betas.push(INLINE_TOOLS_BETA);
+  }
+  if (
+    (compat?.supportsMessageThreads ?? model.baseUrl?.includes("api.anthropic.com")) &&
+    ctx.sessionManager.getSessionId?.()
+  ) {
+    betas.push(MESSAGE_THREADS_BETA);
   }
   return betas;
 }

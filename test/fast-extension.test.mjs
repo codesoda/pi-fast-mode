@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import { streamSimple as streamAnthropicSimple } from "@earendil-works/pi-ai/api/anthropic-messages";
@@ -1169,6 +1170,67 @@ test("fast preserves required Anthropic provider betas in final API-key and OAut
     "oauth-2025-04-20",
     ANTHROPIC_FAST_BETA,
   ]);
+});
+
+test("fast preserves installed provider betas for mid-conversation effort, inline tools, fallbacks and threads", { skip: !process.env.PI_INSTALLED_ANTHROPIC_MODULE }, async (t) => {
+  const { streamSimple } = await import(pathToFileURL(process.env.PI_INSTALLED_ANTHROPIC_MODULE).href);
+  const { agentDir, projectDir } = setupTempDirs(t);
+  setAgentDir(t, agentDir);
+  const extension = await loadExtension("extensions/fast/index.ts");
+  const harness = createExtensionHarness();
+  harness.pi.getActiveTools = () => ["read"];
+  extension(harness.pi);
+  const model = {
+    provider: "anthropic", api: "anthropic-messages", id: "claude-opus-4-8",
+    name: "Claude Opus fixture", baseUrl: "https://api.anthropic.com",
+    reasoning: true, input: ["text"], maxTokens: 4096, contextWindow: 100_000,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    compat: {
+      forceAdaptiveThinking: true, supportsMidConvoEffort: true,
+      supportsMidConvoSystemMessages: true, supportsMidConvoToolChanges: true,
+      supportsMessageThreads: true, allowedFallbackModels: [{ model: "claude-opus-5" }],
+    },
+    headers: { "Anthropic-Beta": "model-custom-beta" },
+  };
+  const context = createContext({ cwd: projectDir, model });
+  context.ctx.sessionManager.getSessionId = () => "fixture-session";
+  await getHandler(harness, "session_start")({}, context.ctx);
+  await getCommand(harness).handler("", context.ctx);
+  const headers = { "anthropic-beta": "request-custom-beta" };
+  await getHandler(harness, "before_provider_headers")({ headers }, context.ctx);
+  let capturedHeaders;
+  let capturedBody;
+  const stream = streamSimple(model, {
+    systemPrompt: "test",
+    messages: [
+      { role: "system", content: [{ type: "text", text: "test" }], toolsAdded: [
+        { name: "read", description: "test", parameters: { type: "object", properties: {} } },
+      ] },
+      { role: "user", content: [{ type: "text", text: "hello" }], timestamp: Date.now() },
+    ],
+  }, {
+    apiKey: "sk-ant-api-fixture", sessionId: "fixture-session", reasoning: "high", headers,
+    onPayload: (payload) => getHandler(harness, "before_provider_request")({ payload }, context.ctx),
+    fetch: async (_input, init) => {
+      capturedHeaders = Object.fromEntries(new Headers(init.headers));
+      capturedBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({ error: { message: "fixture rejection" } }), {
+        status: 400, headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  await stream.result();
+  assert.ok(capturedBody, "provider request reached the fixture fetch");
+  assert.equal(capturedBody.speed, "fast");
+  assert.equal(capturedBody.messages[1].output_config.effort, "high");
+  assert.deepEqual(capturedBody.thinking.block_binding, { prefix_mismatch_behavior: "drop_block" });
+  for (const beta of [
+    "model-custom-beta", "request-custom-beta", ANTHROPIC_FAST_BETA,
+    "mid-conversation-output-config-2026-07-01", "thinking-binding-controls-2026-08-01",
+    "inline-tools-2026-09-15", "message-threads-2026-08-12", "server-side-fallback-2026-07-01",
+  ]) {
+    assert.ok(betaValues(capturedHeaders).includes(beta), `missing ${beta}`);
+  }
 });
 
 test("fast treats removed models gpt-5.4, claude-opus-4-6, and claude-opus-4-7 as ineligible", async (t) => {
