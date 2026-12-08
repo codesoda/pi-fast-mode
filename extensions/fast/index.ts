@@ -53,6 +53,8 @@ const OPENAI_CANONICAL_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_CONFIG: FastConfig = {
   enabled: false,
   showStatus: true,
+  anthropic: true,
+  openai: true,
 };
 
 type FastOverride = "auto" | "on" | "off";
@@ -63,6 +65,10 @@ type FastConfig = {
   enabled: boolean;
   /** Show a compact `fast` status when Fast mode is active for the current model. */
   showStatus: boolean;
+  /** Allow Fast mode for Anthropic models. Set to false to keep them on the standard speed. */
+  anthropic: boolean;
+  /** Allow Fast mode for OpenAI models (ChatGPT Codex and direct OpenAI API). Set to false to keep them on the standard speed. */
+  openai: boolean;
 };
 
 type SessionState = {
@@ -125,6 +131,8 @@ function mergeConfig(base: FastConfig, overrides: RecursivePartial<FastConfig>):
   return {
     enabled: normalizeBoolean(overrides.enabled, base.enabled),
     showStatus: normalizeBoolean(overrides.showStatus, base.showStatus),
+    anthropic: normalizeBoolean(overrides.anthropic, base.anthropic),
+    openai: normalizeBoolean(overrides.openai, base.openai),
   };
 }
 
@@ -232,7 +240,7 @@ function describeMode(state: SessionState): string {
   return state.config.enabled ? "on (config default)" : "off (config default)";
 }
 
-function getEligibility(ctx: ExtensionContext): Eligibility {
+function getEligibility(ctx: ExtensionContext, config: FastConfig): Eligibility {
   const model = ctx.model;
   if (!model) {
     return { eligible: false, modelKey: "no-model", reason: "no model is selected" };
@@ -240,6 +248,10 @@ function getEligibility(ctx: ExtensionContext): Eligibility {
 
   const key = `${model.provider}/${model.id}`;
   if (model.provider === ANTHROPIC_PROVIDER_ID) {
+    if (!config.anthropic) {
+      return { eligible: false, modelKey: key, reason: "Fast mode is disabled for Anthropic models in config" };
+    }
+
     if (model.api !== ANTHROPIC_API_ID) {
       return {
         eligible: false,
@@ -257,6 +269,12 @@ function getEligibility(ctx: ExtensionContext): Eligibility {
     }
 
     return { eligible: true, modelKey: key, provider: "anthropic" };
+  }
+
+  if (model.provider === OPENAI_PROVIDER_ID || model.provider === OPENAI_API_PROVIDER_ID) {
+    if (!config.openai) {
+      return { eligible: false, modelKey: key, reason: "Fast mode is disabled for OpenAI models in config" };
+    }
   }
 
   if (model.provider === OPENAI_PROVIDER_ID) {
@@ -405,7 +423,7 @@ function updateStatus(ctx: ExtensionContext, state: SessionState): void {
     return;
   }
 
-  const eligibility = getEligibility(ctx);
+  const eligibility = getEligibility(ctx, state.config);
   ctx.ui.setStatus(EXTENSION_ID, isFastEnabled(state) && eligibility.eligible ? "fast" : undefined);
 }
 
@@ -423,7 +441,7 @@ function getStatusMessage(ctx: ExtensionContext, state: SessionState): string {
   }
 
   const enabled = isFastEnabled(state);
-  const eligibility = getEligibility(ctx);
+  const eligibility = getEligibility(ctx, state.config);
   const active = enabled && eligibility.eligible;
 
   if (active) {
@@ -497,7 +515,7 @@ async function injectAnthropicFastHeader(
   hasActiveTools: boolean,
 ): Promise<void> {
   if (state.ultrafast || !isFastEnabled(state)) return;
-  const eligibility = getEligibility(ctx);
+  const eligibility = getEligibility(ctx, state.config);
   if (!eligibility.eligible || eligibility.provider !== "anthropic") return;
 
   const matchingKeys = Object.keys(headers).filter(
@@ -542,7 +560,7 @@ function injectFastPayload(
   state: SessionState,
 ): PayloadRecord | undefined {
   if (state.ultrafast || !isFastEnabled(state)) return undefined;
-  const eligibility = getEligibility(ctx);
+  const eligibility = getEligibility(ctx, state.config);
   if (!eligibility.eligible || !eligibility.provider) return undefined;
   if (!isPayloadRecord(payload)) return undefined;
   if (payload.model !== ctx.model?.id) return undefined;

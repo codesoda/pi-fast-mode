@@ -1,4 +1,6 @@
 {
   "enabled": false,
-  "showStatus": true
+  "showStatus": true,
+  "anthropic": true,
+  "openai": true
 }

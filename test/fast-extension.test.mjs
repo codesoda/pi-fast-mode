@@ -1293,3 +1293,64 @@ test("fast reports unsupported models, respects headless mode, and rejects comma
     level: "warning",
   });
 });
+
+test("fast can be disabled per vendor through config", async (t) => {
+  const { agentDir, projectDir } = setupTempDirs(t);
+  setAgentDir(t, agentDir);
+  writeConfig(path.join(agentDir, "extensions", "fast.json"), {
+    enabled: true,
+    anthropic: false,
+  });
+
+  const extension = await loadExtension("extensions/fast/index.ts");
+  const harness = createExtensionHarness();
+  extension(harness.pi);
+  const sessionStart = getHandler(harness, "session_start");
+  const beforeRequest = getHandler(harness, "before_provider_request");
+  const beforeHeaders = getHandler(harness, "before_provider_headers");
+
+  const anthropic = createContext({
+    cwd: projectDir,
+    model: { provider: "anthropic", api: "anthropic-messages", id: "claude-opus-5" },
+  });
+  await sessionStart({}, anthropic.ctx);
+  assert.equal(
+    await beforeRequest({ payload: { model: "claude-opus-5" } }, anthropic.ctx),
+    undefined,
+  );
+  assert.equal(await beforeHeaders({ headers: {} }, anthropic.ctx), undefined);
+  assert.deepEqual(anthropic.statuses.at(-1), { key: "fast", value: undefined });
+
+  const openai = createContext({
+    cwd: projectDir,
+    model: { provider: "openai-codex", api: "openai-codex-responses", id: "gpt-5.5" },
+    oauth: true,
+  });
+  await sessionStart({}, openai.ctx);
+  assert.deepEqual(await beforeRequest({ payload: { model: "gpt-5.5" } }, openai.ctx), {
+    model: "gpt-5.5",
+    service_tier: "priority",
+  });
+
+  writeConfig(path.join(agentDir, "extensions", "fast.json"), {
+    enabled: true,
+    openai: false,
+  });
+  const harness2 = createExtensionHarness();
+  extension(harness2.pi);
+  const sessionStart2 = getHandler(harness2, "session_start");
+  const beforeRequest2 = getHandler(harness2, "before_provider_request");
+  const openai2 = createContext({
+    cwd: projectDir,
+    model: { provider: "openai-codex", api: "openai-codex-responses", id: "gpt-5.5" },
+    oauth: true,
+  });
+  await sessionStart2({}, openai2.ctx);
+  assert.equal(await beforeRequest2({ payload: { model: "gpt-5.5" } }, openai2.ctx), undefined);
+  const direct = createContext({
+    cwd: projectDir,
+    model: { provider: "openai", api: "openai-responses", id: "gpt-6-sol" },
+  });
+  await sessionStart2({}, direct.ctx);
+  assert.equal(await beforeRequest2({ payload: { model: "gpt-6-sol" } }, direct.ctx), undefined);
+});

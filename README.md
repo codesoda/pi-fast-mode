@@ -199,12 +199,16 @@ Optional project config, from the nearest ancestor of the working directory:
 ```json
 {
   "enabled": false,
-  "showStatus": true
+  "showStatus": true,
+  "anthropic": true,
+  "openai": true
 }
 ```
 
 - `enabled`: Default ordinary Fast-mode state when there is no session override.
 - `showStatus`: Show a compact status when Fast mode is active for the selected model.
+- `anthropic`: Set to `false` to keep Anthropic models off Fast mode, even when `enabled` is `true`. Default: `true`.
+- `openai`: Set to `false` to keep OpenAI models (ChatGPT Codex and direct OpenAI API) off Fast mode. Default: `true`.
 
 Configuration cannot enable Ultrafast. The extension reads `fast.json`; it does not read the deprecated `openai-fast.json` or `claude-fast.json` files.
 
